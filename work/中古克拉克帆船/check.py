@@ -51,3 +51,39 @@ print('support issues', bad[:20], len(bad))
 # 水線以下船殼外不得有 air（index 0）
 air0 = names.index('air')
 print('air below waterline outside interior? count of air cells y<=5:', int(((L0 == air0)[:, :6, :]).sum()))
+
+# 門兩側可通行、鐵門旁有拉桿充能的柱子
+PASS = ('air', 'carpet', 'ladder', 'lever', 'candle', 'lantern')
+def passable(k):
+    if k <= 0: return True
+    nm = names[k]
+    return nm == 'air' or any(p in nm for p in ('carpet', 'ladder', 'lever'))
+def solid_full(k):
+    if k <= 0: return False
+    nm = names[k]
+    return not any(s in nm for s in ('air', 'door', 'carpet', 'fence', 'bars', 'pane', 'stairs', 'slab', 'lantern', 'lever', 'ladder', 'chain', 'candle', 'trapdoor'))
+doors = []
+for (x, y, z) in np.argwhere(L0 > 0):
+    nm = names[L0[x, y, z]]
+    if nm.endswith('_door') and not int(pal[L0[x, y, z]]['states']['upper_block_bit']):
+        doors.append((nm, x, y, z))
+blocked = []
+for nm, x, y, z in doors:
+    if not (L0[x, y + 1, z] > 0 and names[L0[x, y + 1, z]] == nm): blocked.append(('no upper', nm, x, y, z)); continue
+    along_z = solid_full(L0[x, y, z - 1]) or solid_full(L0[x, y, z + 1]) or 'bars' in names[max(L0[x, y, z - 1], 0)]
+    nbrs = [(x - 1, z), (x + 1, z)] if along_z else [(x, z - 1), (x, z + 1)]
+    for (a_, b_) in nbrs:
+        if not (0 <= a_ < X and 0 <= b_ < Z): continue
+        if not (passable(L0[a_, y, b_]) and passable(L0[a_, y + 1, b_])):
+            blocked.append((nm, (x, y, z), 'side', (a_, y, b_), names[L0[a_, y, b_]], names[L0[a_, y + 1, b_]]))
+print('doors', len(doors), 'blocked', blocked)
+for nm, x, y, z in doors:
+    if nm == 'iron_door':
+        lev = [(x + dx, y + 1, z + dz) for dx in (-1, 0, 1) for dz in (-1, 0, 1)]
+        posts = [(x, y + 1, z - 1), (x, y + 1, z + 1)]
+        ok = False
+        for px, py, pz in posts:
+            for lx, lz in ((px - 1, pz), (px + 1, pz), (px, pz - 1), (px, pz + 1)):
+                k = L0[lx, py, lz]
+                if k > 0 and names[k] == 'lever': ok = solid_full(L0[px, py, pz])
+        print('iron door', (x, y, z), 'lever-powered post adjacent:', ok)
