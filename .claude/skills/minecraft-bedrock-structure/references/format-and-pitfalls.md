@@ -31,7 +31,15 @@
     - 火把 `torch_facing_direction`：PyMCTranslate 對照為 `west` → Java 牆火把 facing east（貼在西側方塊上）。這與 block-catalog 舊寫法「貼西牆用 east」相反，尚未遊戲實測；不確定時改用燈籠＋鐵鍊。
 19. 大型建築群（超過 64×64）可用「單一大陣列＋地塊表」：每棟一個 `build(p)` 模組、只用地塊局部座標並由 Plot 擋住越界，最後統一 `auto_connect`、切 50×50 分件、function 一鍵載入；可多個子代理平行建造。
 20. 水中的柵欄、樓梯、半磚、海草等非實心方塊，次層（第二個 block_indices）要放水，否則載入後周圍會出現空氣泡；tickingarea 每區不可超過 100 區塊，150×150 要拆兩區。
+21. **NBT 套件裝不起來不必卡住**：新版 Python（3.13 起）可能沒有 `amulet-nbt` 的預編譯 wheel，編譯又會失敗。`structure_builder.py` 會自動改用同資料夾的純 Python `mini_nbt.py`（介面相同，已驗證讀入再寫出與原檔逐位元組一致）。
+22. **修改既有結構不要整棟 `auto_connect()`**：它會重算所有玻璃片與牆，把原本的連接狀態一起改掉（琉璃金鑾殿 v2 曾因此多改了 300 多格不相干的窗與欄杆）。用 `auto_connect(region=…)` 只算動過的範圍；存檔後做差異檢查，確認變動都落在預期範圍。另外 `auto_connect` 現在不再把活板門、門、告示、鐵鍊、避雷針、`light_block` 當成實心。
+23. **同一段細節套到四個立面前，先確認四面的構造一樣**：正面是開敞柱廊、背面與側面是封閉牆時，「清掉柱間再放雀替」這種步驟會在牆上鑿洞。套用前用條件判斷（例如下方一格是不是空氣），套完每一面都要看。
+24. **腳本不要取和標準函式庫同名**（`inspect.py`、`random.py`、`json.py`、`types.py`…）：同資料夾的其他腳本 import numpy 時會載到你的檔案而崩潰。
+25. **`work/` 被 gitignore**：生成腳本與任務書要 `git add -f work/<專案>/*.py work/<專案>/build_plan.md`，否則下次只能從 `.mcstructure` 反推。貼圖快取、解壓的來源、輸出的 `.mcstructure` 與圖不必加。
+26. **帶釉陶瓦朝向**：`closeup_render.py` 的旋轉對應取自 Java 版模型（facing 南=0°、西=90°、北=180°、東=270°），基岩版尚未實機驗證。排花紋時用成對鏡射或單格成圖，不要做必須精準對花的拼圖；說明檔照實註明。
+27. **渲染器的外型近似**：`closeup_render.py` 對沒有專屬模型的方塊以整塊或近似外型繪製，並在輸出列出「近似繪製」清單；看到清單裡有關鍵構件時，那一處以遊戲內為準。`block_textures.shape_of()` 決定外型分類，新增方塊族群時在那裡補。
+28. **樓梯、活板門的左右不要心算**：用 `Frame` 的 `stairs('left'|'right'|'in'|'out')`、`trapdoor('in')`、`facing_direction('out')`。已用近景渲染核對過：面向北方時東在右手邊，樓梯高側與活板門貼附側都正確。
 
 ## 範例適用範圍
 
-temple_example.py 是固定座標的可修改範例，不是任意尺寸參數化生成器。render_example.py 只適用該範例產生的 voxel/palette 檔案及標題；其他建築要調整標題、畫布與相機。花盆、鐘、告示等 block entity 的特殊內容需另外設定，範例不含告示文字。套件格式验证只能證明結構與容器一致，不能證明每版客戶端都正確顯示。
+temple_example.py 是固定座標的可修改範例，不是任意尺寸參數化生成器。render_example.py 只適用該範例產生的 voxel/palette 檔案及標題；其他建築改用 closeup_render.py（直接讀任何 `.mcstructure`，官方貼圖、玩家視角、夜景、剖視）。花盆、鐘、告示等 block entity 的特殊內容需另外設定，範例不含告示文字。套件格式验证只能證明結構與容器一致，不能證明每版客戶端都正確顯示。

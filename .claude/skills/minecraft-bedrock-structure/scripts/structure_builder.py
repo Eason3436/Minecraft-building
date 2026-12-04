@@ -7,11 +7,87 @@ Example in a task-specific generator (not a finished building):
     # Add the actual task-specific architecture and interiors here.
     model.save(work_dir / 'library.mcstructure')
 No design, name, output directory or database is hardcoded.
+
+Modify an existing structure instead of starting from scratch:
+    model = StructureBuilder.load(source_mcstructure, metadata_path)
+Design a detail once and apply it to all four sides with correct state rotation:
+    f = Frame(model, origin=(x, y, z), facing='south')   # a = right, h = up, o = outwards
+    f.put(a, h, o, model.block('birch_trapdoor', open_bit=True, direction=f.trapdoor('in')))
+NBT: uses amulet_nbt when installed, otherwise the bundled pure-Python mini_nbt.
 """
 import json
+import sys
 from pathlib import Path
 import numpy as np
-import amulet_nbt as n
+try:
+    import amulet_nbt as n
+except ImportError:                      # 沒有預編譯套件時改用同資料夾的純 Python 實作
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import mini_nbt as n
+
+_OPP = {'south': 'north', 'north': 'south', 'east': 'west', 'west': 'east'}
+_VEC = {'east': (1, 0), 'west': (-1, 0), 'south': (0, 1), 'north': (0, -1)}
+_RIGHT = {'south': 'east', 'north': 'west', 'east': 'north', 'west': 'south'}   # 從外面面對牆時的右手邊
+
+
+class Frame:
+    """沿牆的局部座標系：a 往右（站在外面面對牆）、h 往上、o 往外（朝觀看者）。
+
+    facing 是牆面朝向（外法線）。同一段細節程式換一個 Frame 就能蓋到另一個立面，
+    方向類 state 用下面的輔助函式由局部方向（'out' 'in' 'left' 'right'）換算，
+    不必每一面各寫一次，也不會把左右寫反。mirror=True 會把左右對調（做對稱的另一半）。
+    """
+
+    def __init__(self, model, origin, facing, mirror=False):
+        if facing not in _VEC:
+            raise ValueError('facing 要是 south/north/east/west')
+        self.model, self.origin, self.facing, self.mirror = model, tuple(origin), facing, mirror
+        self.right = _OPP[_RIGHT[facing]] if mirror else _RIGHT[facing]
+
+    def world(self, local):
+        """局部方向 → 世界方位名稱。"""
+        return {'out': self.facing, 'in': _OPP[self.facing], 'right': self.right, 'left': _OPP[self.right]}[local]
+
+    def xyz(self, a, h, o=0):
+        (rx, rz), (ox, oz) = _VEC[self.right], _VEC[self.facing]
+        x0, y0, z0 = self.origin
+        return x0 + a * rx + o * ox, y0 + h, z0 + a * rz + o * oz
+
+    def put(self, a, h, o, block, **kw):
+        self.model.put(*self.xyz(a, h, o), block, **kw)
+
+    def get(self, a, h, o=0):
+        x, y, z = self.xyz(a, h, o)
+        return int(self.model.blocks[x, y, z])
+
+    def fill(self, a0, h0, o0, a1, h1, o1, block):
+        for a in range(min(a0, a1), max(a0, a1) + 1):
+            for h in range(min(h0, h1), max(h0, h1) + 1):
+                for o in range(min(o0, o1), max(o0, o1) + 1):
+                    self.put(a, h, o, block)
+
+    # ---- 方向類 state（值的含義見 references/format-and-pitfalls.md 第 18 條）----
+    def stairs(self, high):
+        """樓梯 weirdo_direction：高側朝哪個局部方向。"""
+        return ['east', 'west', 'south', 'north'].index(self.world(high))
+
+    def trapdoor(self, on):
+        """開啟的活板門 direction：板子貼在格子的哪一側（'in' = 貼著牆）。"""
+        return ['east', 'west', 'south', 'north'].index(_OPP[self.world(on)])
+
+    def facing_direction(self, toward):
+        """facing_direction（帶釉陶瓦、按鈕、物品框、避雷針、末地燭）：朝哪個局部方向。"""
+        return {'north': 2, 'south': 3, 'west': 4, 'east': 5}[self.world(toward)]
+
+    def cardinal(self, toward):
+        """minecraft:cardinal_direction 的值（世界方位名稱）。"""
+        return self.world(toward)
+
+    def axis(self, along='a'):
+        """pillar_axis：'a' 沿牆、'o' 垂直牆面。"""
+        d = self.right if along == 'a' else self.facing
+        return 'x' if d in ('east', 'west') else 'z'
+
 
 class StructureBuilder:
     def __init__(self, size_xyz, metadata_path, *, block_version):
@@ -80,6 +156,65 @@ class StructureBuilder:
             out[p['name']]=(prop['type'],default,vals)
         return out
 
+    # --- load an existing .mcstructure so it can be modified in place ---
+    @classmethod
+    def load(cls, path, metadata_path, *, block_version=None):
+        """讀既有結構成為可繼續修改的 StructureBuilder（palette 逐項對官方表重新驗證）。"""
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import mini_nbt as m
+        root = m.load(path).compound
+        size = tuple(int(v) for v in root['size'])
+        st = root['structure']
+        src = st['palette']['default']['block_palette']
+        self = cls(size, metadata_path, block_version=block_version or int(src[0]['version']))
+        remap = np.zeros(len(src) + 1, dtype=np.int32)
+        remap[-1] = -1
+        for i, p in enumerate(src):
+            states = {k: (bool(v) if isinstance(v, m.ByteTag) else str(v) if isinstance(v, m.StringTag) else int(v))
+                      for k, v in p['states'].items()}
+            remap[i] = self.block(str(p['name']), **states)
+        idx = [np.array(layer, dtype=np.int32).reshape(size) for layer in st['block_indices']]
+        self.blocks = remap[idx[0]]
+        self.secondary = remap[idx[1]]
+
+        def conv(t):                       # mini_nbt tag → 目前使用的 NBT 模組的 tag
+            name = type(t).__name__
+            if name == 'CompoundTag':
+                return n.CompoundTag({k: conv(v) for k, v in t.items()})
+            if name == 'ListTag':
+                return n.ListTag([conv(v) for v in t], t.element_tag_id)
+            return getattr(n, name)(t)
+        self.positions = conv(st['palette']['default']['block_position_data'])
+        self.entities = conv(st['entities'])
+        return self
+
+    # --- how much of the block vocabulary is actually used ---
+    def usage(self, region=None):
+        """外型種類統計：{'by_shape': {...}, 'nonfull_share': 非整塊比例, 'distinct': 種類數, 'names': [...]}。
+
+        region=(x0,y0,z0,x1,y1,z1) 只統計一個細節帶；整塊比例過高代表只用了方塊的「名字」沒用到「形狀」。
+        """
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from block_textures import shape_of
+        B = self.blocks
+        if region:
+            x0, y0, z0, x1, y1, z1 = region
+            B = B[x0:x1 + 1, y0:y1 + 1, z0:z1 + 1]
+        shapes, names = {}, {}
+        for k, c in zip(*np.unique(B, return_counts=True)):
+            if k <= 0:
+                continue
+            name = str(self.palette[int(k)]['name'])[10:]
+            if name.startswith('light_block'):
+                continue
+            names[name] = names.get(name, 0) + int(c)
+            sh = shape_of(name)
+            shapes[sh] = shapes.get(sh, 0) + int(c)
+        total = sum(shapes.values()) or 1
+        return {'by_shape': dict(sorted(shapes.items(), key=lambda kv: -kv[1])), 'distinct': len(names),
+                'nonfull_share': round(1 - shapes.get('full', 0) / total, 3), 'placed': total,
+                'names': sorted(names, key=lambda k: -names[k])}
+
     # --- self-check: single-block walls are the main source of "AI-looking" builds ---
     def stats(self):
         """palette count, placed block count, and the share of the most-used non-air block."""
@@ -92,22 +227,30 @@ class StructureBuilder:
         return {'distinct_blocks':len(counts),'palette_variants':len(self.palette)-1,'placed':total,'top_blocks':top,'max_share':top[0][2] if top else 0}
 
     # --- connection states for panes/bars/walls are not recomputed on structure load ---
-    def auto_connect(self):
-        """Fill minecraft:connection_* / wall_connection_type_* from solid neighbours. Call before save()."""
+    def auto_connect(self, region=None):
+        """Fill minecraft:connection_* / wall_connection_type_* from solid neighbours. Call before save().
+
+        region=(x0,y0,z0,x1,y1,z1) 只重算這個範圍。修改既有結構（StructureBuilder.load）時務必給 region，
+        只涵蓋自己動過的地方：整棟重算會把原作者手調過的連接狀態一起改掉。
+        """
         X,Y,Z=self.size;solid={}
+        x0,y0,z0,x1,y1,z1=region or (0,0,0,X-1,Y-1,Z-1)
         def is_solid(k):
             if k<=0:return False
             if k not in solid:
-                n=str(self.palette[k]['name']);solid[k]=not any(s in n for s in ('air','_pane','_bars','_wall','glass_pane','fence','carpet','torch','lantern','candle','flower','sapling','grass','fern','water','lava','rail','vine','button','pressure_plate','snow_layer','waterlily','pot','petals','lichen'))
+                n=str(self.palette[k]['name'])
+                solid[k]=not (any(s in n for s in ('air','_pane','_bars','_wall','glass_pane','fence','carpet','torch','lantern','candle','flower','sapling','grass','fern','water','lava','rail','vine','button','pressure_plate','snow_layer','waterlily','pot','petals','lichen',
+                    'light_block','trapdoor','_door','_sign','ladder','scaffolding','banner','lever','bell'))   # 薄片與隱形方塊不會讓玻璃片／牆伸出連接臂
+                    or n.endswith(('chain','_rod')))
             return solid[k]
         def is_linkable(k):
             n=str(self.palette[k]['name']) if k>0 else '';return any(s in n for s in ('_pane','_bars','_wall'))
         def is_fence(k):
             n=str(self.palette[k]['name']) if k>0 else '';return n.endswith('_fence') or n.endswith('_fence_gate')
         changed=0
-        for x in range(X):
-            for y in range(Y):
-                for z in range(Z):
+        for x in range(max(0,x0),min(X,x1+1)):
+            for y in range(max(0,y0),min(Y,y1+1)):
+                for z in range(max(0,z0),min(Z,z1+1)):
                     k=int(self.blocks[x,y,z])
                     if k<=0:continue
                     name=str(self.palette[k]['name']);st=self.palette[k]['states']
