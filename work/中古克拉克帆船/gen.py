@@ -11,6 +11,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / '.claude/skills/minecraft-bedrock-structure/scripts'))
 from structure_builder import StructureBuilder
 
+sys.modules.setdefault('gen', sys.modules[__name__])  # rooms.py 以 import gen 共用同一份模型
+
 VER = (1 << 24) | (26 << 16) | (60 << 8)
 X, Y, Z = 21, 52, 64
 CX = 10
@@ -356,7 +358,7 @@ def details():
             put(x, 13, z, LANTERN)
     # 砲門與砲（下甲板 y7）
     inner7 = H[7] & ~ring(H[7])
-    for z in (30, 41, 47):
+    for z in (41, 45, 49):
         xl, xr = span(H[7], z)
         for xe, sgn in ((xl, 1), (xr, -1)):
             put(xe, 7, z, 0)
@@ -479,101 +481,9 @@ def interior():
             if (x, z) in ((CX, zl), (CX, zl - 1)):
                 continue
             put(x, 10, z, B('spruce_trapdoor', upside_down_bit=True))
-    # ---------- 貨艙 y3..5 ----------
-    hold = H[3] & ~ring(H[3])
-    zs = [z for z in range(Z) if hold[:, z].any()]
-    for z in zs:
-        xl, xr = inner_span(H[3], z)
-        for x in (xl, xr):
-            if 16 <= z <= 22:
-                put(x, 3, z, R.choice([B('white_wool'), B('brown_wool'), B('light_gray_wool')]))
-                if z % 2 == 0:
-                    put(x, 4, z, R.choice([B('white_wool'), B('brown_wool')]))
-            elif 23 <= z <= 33:
-                put(x, 3, z, B('barrel', facing_direction=4 if x < CX else 5))
-                if z % 3 != 0:
-                    put(x, 4, z, B('barrel', facing_direction=4 if x < CX else 5))
-            elif 40 <= z <= 46:
-                put(x, 3, z, B('chest', **{'minecraft:cardinal_direction': 'east' if x < CX else 'west'}) if z % 3 == 0 else B('decorated_pot'))
-            elif 47 <= z <= 55:
-                put(x, 3, z, B('hay_block'))
-                if z % 2:
-                    put(x, 4, z, B('pumpkin'))
-        if 24 <= z <= 32:
-            xm = (xl + xr) // 2
-            for x in (xl + 1, xr - 1):
-                if z % 2 == 0:
-                    put(x, 3, z, B('barrel', facing_direction=1))
-    for z in range(16, 57):                 # 中央貨堆（留 x=10 走道）
-        s = inner_span(H[3], z)
-        if not s or z in (19, 35, 36, 37, 38, 39, 55):
-            continue
-        for x in (CX - 2, CX + 2):
-            if A[x, 3, z] != 0:
-                continue
-            if 16 <= z <= 22:
-                put(x, 3, z, B('light_gray_wool') if z % 2 else B('white_wool'))
-            elif 24 <= z <= 33 and z % 2:
-                put(x, 3, z, B('barrel', facing_direction=2))
-            elif 41 <= z <= 46:
-                put(x, 3, z, B('chest', **{'minecraft:cardinal_direction': 'south' if z % 2 else 'north'}) if z % 3 else B('barrel', facing_direction=1))
-            elif 48 <= z <= 54:
-                put(x, 3, z, B('hay_block'))
-    for z in (20, 29, 44, 51):
-        put(CX, 5, z, HLANTERN)
-    put(CX - 1, 3, 36, B('cauldron', fill_level=6))      # 舭水泵
-    put(CX + 1, 3, 36, B('grindstone'))
-    # ---------- 下甲板 y7..9 ----------
-    ld = H[7]
-    for z in range(13, 19):
-        s = inner_span(ld, z)
-        if not s:
-            continue
-        xl, xr = s
-        put(xl, 7, z, B('white_wool'))       # 帆布庫
-        put(xr, 7, z, B('brown_wool'))       # 纜繩
-        if z % 2:
-            put(xl, 8, z, B('white_wool'))
-    put(CX - 2, 7, 17, B('crafting_table'))
-    put(CX + 2, 7, 17, B('chest', **{'minecraft:cardinal_direction': 'south'}))
-    # 船員床位
-    for z in (20, 24, 31):
-        xl, xr = inner_span(ld, z)
-        for x in (xl, xr):
-            put(x, 7, z, B('bed', direction=0, head_piece_bit=False))
-            put(x, 7, z + 1, B('bed', direction=0, head_piece_bit=True))
-            put(x, 7, z + 2, B('barrel', facing_direction=1))
-    # 船員長桌
-    for z in range(23, 29):
-        put(CX, 7, z, B('spruce_slab', **{'minecraft:vertical_half': 'top'}))
-        put(CX - 1, 7, z, B('spruce_slab'))
-        put(CX + 1, 7, z, B('spruce_slab'))
-    put(CX, 8, 24, B('candle', candles=2, lit=True))
-    put(CX, 8, 27, B('candle', candles=1, lit=True))
-    # 廚房（主桅旁）
-    xl, xr = inner_span(ld, 35)
-    put(xl, 7, 34, B('smoker', **{'minecraft:cardinal_direction': 'east'}))
-    put(xl, 7, 35, B('furnace', **{'minecraft:cardinal_direction': 'east'}))
-    put(xl, 7, 36, B('cauldron', fill_level=6))
-    put(xl, 8, 34, B('brick_block'))
-    put(xl, 8, 35, B('brick_block'))
-    put(xr, 7, 34, B('barrel', facing_direction=1))
-    put(xr, 7, 35, B('hay_block'))
-    put(xr, 7, 36, B('barrel', facing_direction=1))
-    put(xr, 8, 35, B('barrel', facing_direction=1))
-    # 火藥桶與砲彈
-    for z in (44, 50):
-        put(CX - 1, 7, z, B('barrel', facing_direction=1))
-        put(CX + 1, 7, z, B('barrel', facing_direction=1))
-        put(CX, 7, z, B('tnt') if z == 50 else B('barrel', facing_direction=1))
-    # 船尾儲藏
-    for z in (54, 56):
-        s = inner_span(ld, z)
-        if s:
-            put(s[0], 7, z, B('chest', **{'minecraft:cardinal_direction': 'east'}))
-            put(s[1], 7, z, B('chest', **{'minecraft:cardinal_direction': 'west'}))
-    for z in (16, 23, 29, 42, 49, 55):
-        put(CX if z not in (55,) else CX - 2, 9, z, HLANTERN)
+    import rooms
+    rooms.hold_rooms()
+    rooms.lower_rooms()
     # ---------- 艏樓第一層（水手長倉庫）y11..13 ----------
     for z in range(11, 23):
         s = inner_span(F1[11], z)
@@ -618,27 +528,7 @@ def interior():
     put(xl, 11, 49, B('bookshelf'))
     put(xr, 11, 49, B('chest', **{'minecraft:cardinal_direction': 'west'}))
     put(CX, 13, 48, HLANTERN)
-    # 船長室
-    xl, xr = inner_span(Q[11], 57)
-    put(xl, 11, 57, B('bed', direction=0, head_piece_bit=False))
-    put(xl, 11, 58, B('bed', direction=0, head_piece_bit=True))
-    put(xl, 11, 56, B('chest', **{'minecraft:cardinal_direction': 'east'}))
-    xl2, xr2 = inner_span(Q[11], 53)
-    for z in (52, 53, 54):
-        put(xr2, 11, z, B('bookshelf'))
-        put(xr2, 12, z, B('bookshelf'))
-    put(xr, 11, 57, B('cartography_table'))
-    put(xr, 11, 58, B('lectern', **{'minecraft:cardinal_direction': 'west'}))
-    put(CX + 1, 11, 53, DSLAB_TOP)       # 書桌
-    put(CX + 1, 12, 53, B('candle', candles=1, lit=True))
-    put(CX, 11, 53, stairs(1))
-    put(xl2, 11, 53, B('decorated_pot'))
-    for z in range(52, 60):
-        for x in range(CX - 1, CX + 2):
-            if A[x, 11, z] == 0 and not (x == CX and z == MZ):
-                put(x, 11, z, B('red_carpet'))
-    put(CX - 2, 13, 56, HLANTERN)
-    put(CX + 2, 13, 52, HLANTERN)
+    rooms.captain_cabin()
     # ---------- 艉樓上層：領航員艙 y15..17 ----------
     xl, xr = inner_span(P[15], 54)
     put(xl, 15, 53, B('cartography_table'))

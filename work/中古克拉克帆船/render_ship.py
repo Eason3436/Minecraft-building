@@ -116,28 +116,50 @@ def ortho_plan(a, names, y_top, y_bot, px):
     return Image.fromarray(np.clip(img, 0, 255).astype(np.uint8))
 
 
+LABELS = {
+    'main': [('艏樓倉庫', 10, 17), ('小艇', 10, 28), ('艙口', 10, 39), ('餐室', 10, 48), ('船長室', 10, 55)],
+    'upper': [('弓弩手室', 10, 11), ('船鐘', 10, 46), ('領航員艙', 10, 56)],
+    'lower': [('看守', 10, 14), ('牢房', 6, 19), ('牢房', 14, 19), ('船員艙', 6, 24), ('船員艙', 14, 24), ('船員艙', 6, 28),
+              ('船員艙', 14, 28), ('水手長', 6, 32), ('木匠', 14, 32), ('廚房', 6, 37), ('食堂', 14, 37), ('砲室', 10, 45),
+              ('大副室', 6, 55), ('船醫室', 14, 55)],
+    'hold': [('纜繩', 10, 18), ('穀倉', 6, 25), ('乾糧', 14, 25), ('酒水', 6, 31), ('蔬果', 14, 31), ('泵房梯井', 10, 37),
+             ('貿易貨', 6, 43), ('布匹', 14, 43), ('穀倉', 6, 50), ('火藥庫', 14, 50), ('儲藏', 10, 56)],
+}
+
+
+def annotate(im, labels, px, font):
+    im = im.convert('RGBA'); ov = Image.new('RGBA', im.size, (0, 0, 0, 0)); d = ImageDraw.Draw(ov)
+    for text, x, z in labels:
+        cx = z * px + px // 2; cy = (X_MAX - x) * px + px // 2
+        w = d.textlength(text, font=font); h = font.size
+        d.rounded_rectangle([cx - w / 2 - 6, cy - h / 2 - 4, cx + w / 2 + 6, cy + h / 2 + 6], 6, fill=(255, 255, 255, 205), outline=(60, 60, 70, 255))
+        d.text((cx - w / 2, cy - h / 2 - 1), text, fill=(20, 24, 36, 255), font=font)
+    return Image.alpha_composite(im, ov).convert('RGB')
+
+
 def interior_sheet(tag=''):
     a, names = load()
-    f2 = ImageFont.truetype(FONT, 26); f3 = ImageFont.truetype(FONT, 24)
+    f2 = ImageFont.truetype(FONT, 28); f3 = ImageFont.truetype(FONT, 28); fl = ImageFont.truetype(FONT, 22)
     side = ortho_side(a, names, CX, X_MAX, 26, y_max=24)
-    plans = [('主甲板層 Y11–13：小艇、格柵艙口、絞盤、艏樓倉庫、大艙餐室與船長室', 13, 10),
-             ('上層 Y15–17：上艏樓弓弩室、後甲板船鐘、領航員艙', 17, 14),
-             ('下甲板 Y7–9：帆布纜繩庫、船員床位與長桌、廚房、六門砲、火藥', 9, 6),
-             ('貨艙 Y3–5：羊毛布匹、酒水桶、貨箱陶罐、糧草、舭水泵', 5, 2)]
-    pims = [(t, ortho_plan(a, names, yt, yb, 13)) for t, yt, yb in plans]
+    PX = 25
+    plans = [('貨艙 Y3–5：左右各四個隔間（穀倉、乾糧、酒水、蔬果、貿易貨、布匹、火藥庫），中央一格走道', 5, 2, 'hold'),
+             ('下甲板 Y7–9：牢房兩間（鐵門＋走道拉桿）、船員艙六間、廚房與食堂、砲室、大副室與船醫室', 9, 6, 'lower'),
+             ('主甲板層 Y11–13：艏樓倉庫、小艇、格柵艙口、絞盤、軍官餐室、船長室（書桌、床、書牆、窗台長椅）', 13, 10, 'main'),
+             ('上層 Y15–17：上艏樓弓弩手室、後甲板船鐘、領航員艙', 17, 14, 'upper')]
+    pims = [(t, annotate(ortho_plan(a, names, yt, yb, PX), LABELS[k], PX, fl)) for t, yt, yb, k in plans]
     pw, ph = pims[0][1].size
-    W = max(side.width, 2 * pw + 60) + 72
-    Hh = 130 + 50 + side.height + 40 + 2 * (ph + 70) + 120
+    W = max(side.width, pw) + 72
+    Hh = 170 + side.height + 50 + len(pims) * (ph + 60) + 90
     c = Image.new('RGB', (W, Hh), (236, 240, 244)); d = ImageDraw.Draw(c)
     d.text((36, 26), '聖克拉拉號　內部剖視', fill=(30, 40, 60), font=ImageFont.truetype(FONT, 46))
     d.text((36, 120), '沿船中線縱剖（拿掉左舷半邊，從左舷看進去；只畫到 Y=23）　← 船首（北）　　船尾（南）→', fill=(50, 60, 80), font=f2)
     c.paste(side, (36, 170))
-    y0 = 170 + side.height + 40
+    y0 = 170 + side.height + 50
     for i, (t, im) in enumerate(pims):
-        cx = 36 + (i % 2) * (pw + 60); cy = y0 + (i // 2) * (ph + 70)
-        d.text((cx, cy), t, fill=(50, 60, 80), font=f3)
-        c.paste(im, (cx, cy + 36))
-    d.text((36, Hh - 70), '平面圖：左側為船首、上方為右舷（東）；地板以淺色表示以突顯家具。依方塊資料繪製，非遊戲截圖；小物件以縮小方格表示。', fill=(70, 80, 90), font=f2)
+        cy = y0 + i * (ph + 60)
+        d.text((36, cy), t, fill=(50, 60, 80), font=f3)
+        c.paste(im, (36, cy + 42))
+    d.text((36, Hh - 60), '平面圖：左側為船首、上方為右舷（東）；地板以淺色表示以突顯家具。依方塊資料繪製，非遊戲截圖；小物件以縮小方格表示。', fill=(70, 80, 90), font=f2)
     c.save(HERE / f'interior{tag}.png')
     print('interior', c.size)
 
