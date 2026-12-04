@@ -25,3 +25,4 @@ __pycache__/
 # Website build
 node_modules/
 site/dist/
+tools/ship_sailing/test/main_t.js
