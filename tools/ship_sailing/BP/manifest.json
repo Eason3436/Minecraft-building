@@ -1,0 +1,58 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "航海船隻（原型）",
+    "description": "停泊時是方塊船、起錨後可駕駛航行。手持船舵使用。",
+    "uuid": "23766e7d-c4fd-47bc-80ed-6fc9664ab431",
+    "version": [
+      0,
+      1,
+      0
+    ],
+    "min_engine_version": [
+      1,
+      21,
+      90
+    ]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "5f4af05d-9a43-4be6-839d-e1d1374a918e",
+      "version": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "type": "script",
+      "language": "javascript",
+      "uuid": "1120e51a-165a-40fe-b20b-fa06799c1819",
+      "version": [
+        0,
+        1,
+        0
+      ],
+      "entry": "scripts/main.js"
+    }
+  ],
+  "dependencies": [
+    {
+      "module_name": "@minecraft/server",
+      "version": "2.0.0"
+    },
+    {
+      "module_name": "@minecraft/server-ui",
+      "version": "2.0.0"
+    },
+    {
+      "uuid": "f541788e-b292-4df6-98b2-fda067dc8ac7",
+      "version": [
+        0,
+        1,
+        0
+      ]
+    }
+  ]
+}

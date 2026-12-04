@@ -1,0 +1,39 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "航海船隻（原型）資源",
+    "description": "航行中船隻的外觀模型、船舵圖示與中文名稱。",
+    "uuid": "f541788e-b292-4df6-98b2-fda067dc8ac7",
+    "version": [
+      0,
+      1,
+      0
+    ],
+    "min_engine_version": [
+      1,
+      21,
+      90
+    ]
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "uuid": "c36e007f-6991-47e4-96e5-dc56032538c4",
+      "version": [
+        0,
+        1,
+        0
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "uuid": "23766e7d-c4fd-47bc-80ed-6fc9664ab431",
+      "version": [
+        0,
+        1,
+        0
+      ]
+    }
+  ]
+}

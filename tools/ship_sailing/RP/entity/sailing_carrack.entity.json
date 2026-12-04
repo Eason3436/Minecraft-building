@@ -1,0 +1,28 @@
+{
+  "format_version": "1.10.0",
+  "minecraft:client_entity": {
+    "description": {
+      "identifier": "eason:sailing_carrack",
+      "materials": {
+        "default": "entity"
+      },
+      "textures": {
+        "default": "textures/entity/eason_ship/carrack"
+      },
+      "geometry": {
+        "default": "geometry.eason_ship.carrack"
+      },
+      "animations": {
+        "sway": "animation.eason_ship.sway"
+      },
+      "scripts": {
+        "animate": [
+          "sway"
+        ]
+      },
+      "render_controllers": [
+        "controller.render.default"
+      ]
+    }
+  }
+}

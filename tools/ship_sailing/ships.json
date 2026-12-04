@@ -1,0 +1,11 @@
+[
+  {
+    "key": "carrack",
+    "name": "聖克拉拉號",
+    "mcpack": "structures/中古克拉克帆船/中古克拉克帆船.mcpack",
+    "inner": "structures/medieval_261204/carrack.mcstructure",
+    "water_y": 5,
+    "pivot": [10, 33],
+    "deck_y": 11
+  }
+]
