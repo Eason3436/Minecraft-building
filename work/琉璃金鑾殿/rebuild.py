@@ -1,4 +1,4 @@
-"""琉璃金鑾殿 v2：載入原結構，只重做「簷下細節帶」與匾額，量體、屋頂、室內不動。
+"""琉璃金鑾殿 v2／v3：載入原結構，只重做「簷下細節帶」、匾額與（v3）月台陳設，量體、屋頂、室內不動。
 
     python rebuild.py                 → out/jinluan_hall.mcstructure
     python rebuild.py --variant 名稱  → 換一組參數（試片用，見 VARIANTS）
@@ -8,6 +8,7 @@
 
 來源 src/ 是 1.1 版行為包的解壓內容（work/ 不進版控；需要時從 git 歷史的
 structures/琉璃金鑾殿/琉璃金鑾殿.mcpack 1.1.1 版解壓到 src/）。方塊表是 work/mojang-blocks.json（1.26.60）。
+第三輪（形狀與狀態的語彙）：corner_r3.py 翼角試片、terrace_r3.py 月台陳設試片，定案由這裡匯入套用。
 schemes.py＋swatch.py 是第一輪試片（A/B/C/D），views.py／final_shots.py 出近景圖，package.py 打包。
 """
 import argparse
@@ -18,6 +19,8 @@ HERE = Path(__file__).resolve().parent
 SK = HERE.parents[1] / '.claude/skills/minecraft-bedrock-structure/scripts'
 sys.path.insert(0, str(SK))
 from structure_builder import StructureBuilder, Frame
+from corner_r3 import corner_extra
+from terrace_r3 import install as install_terrace
 
 SRC = HERE / 'src/structures/liuli_261201/jinluan_hall.mcstructure'
 META = HERE.parent / 'mojang-blocks.json'
@@ -232,7 +235,10 @@ def build(variant='final'):
         for cx, sx in ((x0, -1), (x1, 1)):
             for cz, sz in ((z0, -1), (z1, 1)):
                 corner(M, cx, cz, sx, sz, y0 + 15)
+                if tier == 'lower':            # 第三輪：下簷四個翼角各吊一盞鏈燈（上簷太遠看不到，不做）
+                    corner_extra(M, cx, cz, sx, sz, y0 + 15)
     plaque(M, opt)
+    install_terrace(M)                         # 第三輪：月台陳設（燈柱、銅龜、銅鶴、日晷、嘉量）
     # 不呼叫 auto_connect()：動到的格子旁邊沒有需要重算的玻璃片／牆（check_connections 會驗證），
     # 整棟重算反而會改掉原結構既有的連接狀態。
     return M, before

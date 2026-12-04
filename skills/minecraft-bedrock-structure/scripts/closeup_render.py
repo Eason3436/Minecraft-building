@@ -61,6 +61,32 @@ EMPTY = {'air', 'barrier', 'structure_void', 'moving_block', 'bubble_column', 'l
 CUTOUT_CUBES = ('leaves', 'glass', 'copper_grate', 'mob_spawner', 'trial_spawner', 'ice', 'slime', 'honey_block', 'azalea')
 
 
+RING = ['north', 'east', 'south', 'west']
+PART_HEIGHT = {'enchanting_table': 12, 'stonecutter_block': 9, 'daylight_detector': 6, 'daylight_detector_inverted': 6,
+               'end_portal_frame': 13, 'sculk_sensor': 8, 'calibrated_sculk_sensor': 8, 'sculk_shrieker': 8}
+FULLISH = {'piston', 'sticky_piston', 'mob_spawner', 'trial_spawner', 'vault', 'beacon', 'lava', 'flowing_lava'}
+HEAD_RGB = {'skeleton_skull': (196, 196, 196), 'wither_skeleton_skull': (44, 44, 46), 'zombie_head': (78, 124, 62),
+            'creeper_head': (92, 168, 78), 'player_head': (160, 118, 92), 'dragon_head': (28, 28, 34),
+            'piglin_head': (226, 160, 118)}
+
+
+def _rot_y(b, turns):
+    """方塊內座標（0–16）繞中心軸順時針轉 turns 個 90°（北→東→南→西）。"""
+    x0, y0, z0, x1, y1, z1 = b
+    for _ in range(turns % 4):
+        x0, z0, x1, z1 = 16 - z1, x0, 16 - z0, x1
+    return (x0, y0, z0, x1, y1, z1)
+
+
+def _flip_y(b):
+    return (b[0], 16 - b[4], b[2], b[3], 16 - b[1], b[5])
+
+
+def _to_wall(b):
+    """原本坐在地上（貼 y=0）的零件改成貼在北側牆上（貼 z=0）。"""
+    return (b[0], 16 - b[5], b[1], b[3], 16 - b[2], b[4])
+
+
 def emission(name, states):
     if name.startswith('light_block_'):
         return int(name.rsplit('_', 1)[1])
@@ -126,6 +152,7 @@ class Scene:
             A[hidden] = len(palette)
         self.A = A
         self.textures, self._tex_id, self._models, self._ctx = [], {}, {}, {}
+        self._rec, self.boxes = None, {}          # boxes[k]：[(x0,y0,z0,x1,y1,z1,是否為無厚度的面)]，座標 0–16
         self.approx = set()
         n = len(self.palette)
         self.kind = np.zeros(n, np.int8)          # 0 空 1 不透明整塊 2 其他
@@ -293,6 +320,8 @@ class Scene:
 
     def _box(self, Q, b, T, flags=0, uv=None, faces=FACES):
         """加一個長方體（座標 0–16）。T：{面: (tex, rot)}；uv：{面: (u0,v0,u1,v1)} 覆寫自動 UV。"""
+        if self._rec is not None:
+            self._rec.append(tuple(float(v) for v in b) + (0.0,))
         for f in faces:
             if f not in T:
                 continue
@@ -301,11 +330,40 @@ class Scene:
             Q.append((FACE_ID[f], P0, U, V, tex, (uv or {}).get(f, auto), rot, flags, f if boundary else None))
 
     def _plane(self, Q, P0, U, V, tex, uv=(0, 0, 16, 16), flags=F_DOUBLE):
+        if self._rec is not None:
+            pts = np.array([P0, np.add(P0, U), np.add(P0, V), np.add(np.add(P0, U), V)], float)
+            self._rec.append(tuple(pts.min(0)) + tuple(pts.max(0)) + (1.0,))     # 最後一欄 1 = 沒有厚度的面
         Q.append((6, P0, U, V, tex, uv, 0, flags, None))
+
+    def _tk(self, name, key, flat=False):
+        """用貼圖鍵取貼圖 → (tex id, 0)；flat=True 取不透明像素的平均色（細小零件用）。"""
+        img = self.lib.image(key, name)
+        if img is None:
+            return (self._missing(), 0)
+        if not flat:
+            return (self._tex(img), 0)
+        fk = ('flatk', key)
+        if fk not in self._tex_id:
+            m = img[..., 3] > 40
+            rgb = img[..., :3][m].mean(0) if m.any() else np.array([150, 150, 150])
+            self._tex(np.array([[[int(rgb[0]), int(rgb[1]), int(rgb[2]), 255]]], np.uint8), fk)
+        return (self._tex_id[fk], 0)
+
+    def _rgb(self, rgb):
+        key = ('rgb',) + tuple(rgb)
+        if key not in self._tex_id:
+            self._tex(np.array([[[rgb[0], rgb[1], rgb[2], 255]]], np.uint8), key)
+        return (self._tex_id[key], 0)
 
     def _model(self, k):
         if k in self._models:
             return self._models[k]
+        self._rec = []
+        out = self._model_build(k)
+        self.boxes[k], self._rec = self._rec, None
+        return out
+
+    def _model_build(self, k):
         name, st = self.palette[k]
         sh = shape_of(name)
         Q = []
@@ -314,6 +372,23 @@ class Scene:
         glow = F_EMISSIVE if name in GLOWING or 'froglight' in name else 0
         flat = {f: (self._flat(name), 0) for f in FACES}
         A6 = {f: (0, 0, 16, 16) for f in FACES}
+        U = lambda t: {f: t for f in FACES}
+
+        def put(parts, turns=0, flip=False, wall=False, flags=0):
+            """一組 (長方體, 各面貼圖)；可上下翻、改貼牆、繞垂直軸轉，貼圖跟著轉。"""
+            for b, TT in parts:
+                TT = dict(TT)
+                if flip:
+                    b = _flip_y(b)
+                    TT['up'], TT['down'] = TT.get('down'), TT.get('up')
+                if wall:
+                    b = _to_wall(b)
+                    TT = {'north': TT.get('down'), 'south': TT.get('up'), 'up': TT.get('north'), 'down': TT.get('south'),
+                          'west': TT.get('west'), 'east': TT.get('east')}
+                if turns % 4:
+                    b = _rot_y(b, turns)
+                    TT = {**TT, **{RING[(i + turns) % 4]: TT.get(RING[i]) for i in range(4)}}
+                self._box(Q, b, {f: t for f, t in TT.items() if t}, flags)
         if self.kind[k] == 0:
             pass
         elif sh == 'full' or name in ('grass_path', 'farmland') or sh == 'shelf':
@@ -410,7 +485,7 @@ class Scene:
             b = [7, 7, 7, 9, 9, 9]
             b[ax], b[ax + 3] = long
             self._box(Q, tuple(b), flat, F_EMISSIVE if name in ('end_rod', 'torch', 'soul_torch', 'copper_torch') else 0)
-            if name == 'lightning_rod':
+            if name.endswith('lightning_rod'):
                 h = [6, 6, 6, 10, 10, 10]
                 h[ax], h[ax + 3] = (12, 16) if fd in (1, 3, 5) else (0, 4)
                 self._box(Q, tuple(h), flat)
@@ -421,8 +496,7 @@ class Scene:
                 if st.get('lit'):
                     self._box(Q, (x + 0.5, 6 - (i % 2), z + 0.5, x + 1.5, 8 - (i % 2), z + 1.5),
                               {f: (self._tex(np.array([[[255, 214, 120, 255]]], np.uint8), ('flame',)), 0) for f in FACES}, F_EMISSIVE)
-        elif sh == 'plant' or name in ('amethyst_cluster', 'pointed_dripstone', 'sea_pickle', 'bamboo', 'cocoa',
-                                       'spore_blossom', 'big_dripleaf', 'chorus_flower'):
+        elif sh == 'plant' or name in ('amethyst_cluster', 'cocoa', 'spore_blossom', 'chorus_flower'):
             t = T['north'][0]
             self._plane(Q, (1, 16, 1), (14, 0, 14), (0, -16, 0), t)
             self._plane(Q, (15, 16, 1), (-14, 0, 14), (0, -16, 0), t)
@@ -466,32 +540,140 @@ class Scene:
             self._box(Q, (0, 0, 0, 16, 9, 16), flat)
             self.approx.add(name)
         elif sh == 'head':
-            self._box(Q, (4, 0, 4, 12, 8, 12), flat)
+            fd = int(st.get('facing_direction', 1))
+            col = U(self._rgb(HEAD_RGB.get(name, (150, 150, 150))))
+            if fd in (2, 3, 4, 5):
+                put([((4, 4, 0, 12, 12, 8), col)], {3: 0, 4: 1, 2: 2, 5: 3}[fd])
+            else:
+                put([((4, 0, 4, 12, 8, 12), col)])
             self.approx.add(name)
         elif name == 'flower_pot':
             self._box(Q, (5, 0, 5, 11, 6, 11), flat)
         elif name == 'decorated_pot':
             self._box(Q, (1, 0, 1, 15, 13, 15), T, uv=A6)
             self._box(Q, (5, 13, 5, 11, 16, 11), flat)
-        elif name == 'bell':
-            self._box(Q, (5, 6, 5, 11, 13, 11), flat)
-            self._box(Q, (4, 4, 4, 12, 6, 12), flat)
-            self._box(Q, (7, 13, 7, 9, 16, 9), {f: T['east'] for f in FACES})
         elif name in ('chest', 'trapped_chest', 'ender_chest', 'copper_chest'):
-            self._box(Q, (1, 0, 1, 15, 14, 15), flat)
-            self.approx.add(name)
-        elif name in ('campfire', 'soul_campfire'):
-            self._box(Q, (0, 0, 0, 16, 6, 16), flat, F_EMISSIVE)
-            self.approx.add(name)
-        elif name == 'cauldron':
-            self._box(Q, (0, 3, 0, 16, 16, 16), {f: T['north'] for f in ('north', 'south', 'west', 'east')} | {'up': T['up'], 'down': T['down']})
+            self._box(Q, (1, 0, 1, 15, 14, 15), T, uv=A6)
         elif name in ('azalea', 'flowering_azalea'):
             self._box(Q, (0, 8, 0, 16, 16, 16), {f: T['north'] for f in ('north', 'south', 'west', 'east')} | {'up': T['up']})
             self._plane(Q, (1, 16, 1), (14, 0, 14), (0, -16, 0), T['east'][0])
             self._plane(Q, (15, 16, 1), (-14, 0, 14), (0, -16, 0), T['east'][0])
+        elif name in PART_HEIGHT:
+            self._box(Q, (0, 0, 0, 16, PART_HEIGHT[name], 16), T)
+        elif name in ('cactus',):
+            self._box(Q, (1, 0, 1, 15, 16, 15), T)
+        elif name == 'cake':
+            self._box(Q, (1 + 2 * int(st.get('bite_counter', 0)), 0, 1, 15, 8, 15), T)
+        elif name in ('heavy_core', 'conduit', 'dried_ghast', 'sniffer_egg'):
+            b = {'heavy_core': (4, 0, 4, 12, 8, 12), 'conduit': (5, 5, 5, 11, 11, 11), 'dried_ghast': (3, 0, 3, 13, 10, 13),
+                 'sniffer_egg': (1, 0, 2, 15, 16, 14)}[name]
+            self._box(Q, b, T if name != 'conduit' else flat)
+        elif name == 'dragon_egg':
+            for b in ((3, 0, 3, 13, 2, 13), (1, 2, 1, 15, 8, 15), (2, 8, 2, 14, 11, 14), (4, 11, 4, 12, 14, 12), (6, 14, 6, 10, 16, 10)):
+                self._box(Q, b, T)
+        elif name.endswith('anvil'):
+            turns = 1 if st.get('minecraft:cardinal_direction') in ('east', 'west') else 0
+            put([(b, T) for b in ((2, 0, 2, 14, 4, 14), (4, 4, 3, 12, 5, 13), (6, 5, 4, 10, 10, 12), (3, 10, 0, 13, 16, 16))], turns)
+        elif name == 'grindstone':
+            leg, piv, rnd, side = (self._tk(name, 'grindstone_' + s, True) for s in ('leg', 'pivot', 'round', 'side'))
+            wheel = {f: (side if f in ('west', 'east') else rnd) for f in FACES}
+            parts = [((2, 0, 6, 4, 7, 10), U(leg)), ((12, 0, 6, 14, 7, 10), U(leg)), ((2, 7, 5, 4, 13, 11), U(piv)),
+                     ((12, 7, 5, 14, 13, 11), U(piv)), ((4, 4, 2, 12, 16, 14), wheel)]
+            att, d = st.get('attachment', 'standing'), int(st.get('direction', 0))
+            if att in ('side', 'multiple'):
+                put(parts, d, wall=True)
+            else:
+                put(parts, d % 2, flip=att == 'hanging')
+        elif name == 'lectern':
+            put([((0, 0, 0, 16, 2, 16), T), ((4, 2, 4, 12, 13, 12), T), ((0, 12, 1, 16, 16, 15), T)])
+        elif name == 'bell':
+            gold, stone, wood = (self._tk(name, key, True) for key in ('bell_side', 'bell_stone', 'dark_oak_planks'))
+            att, d = st.get('attachment', 'standing'), int(st.get('direction', 0))
+            put([((5, 6, 5, 11, 13, 11), U(gold)), ((4, 4, 4, 12, 6, 12), U(gold))])
+            if att == 'hanging':
+                put([((7, 13, 7, 9, 16, 9), U(wood))])
+            elif att == 'standing':
+                put([((2, 13, 7, 14, 15, 9), U(wood)), ((0, 0, 6, 2, 16, 10), U(stone)), ((14, 0, 6, 16, 16, 10), U(stone))], d % 2)
+            elif att == 'side':
+                put([((7, 13, 0, 9, 15, 13), U(wood))], d)
+            else:
+                put([((7, 13, 0, 9, 15, 16), U(wood))], d % 2)
+        elif name in ('campfire', 'soul_campfire'):
+            lit = not st.get('extinguished')
+            keys = self.lib.keys_for(name) or {}
+            ks = set(keys.values())
+            log = self._tk(name, next((x for x in ks if x.endswith('log')), 'campfire_log'), True)
+            ember = self._tk(name, next((x for x in ks if x.endswith('log_lit')), 'campfire_log_lit'), True)
+            turns = 1 if st.get('minecraft:cardinal_direction') in ('east', 'west') else 0
+            put([((1, 0, 0, 5, 4, 16), U(log)), ((11, 0, 0, 15, 4, 16), U(log)), ((0, 3, 1, 16, 7, 5), U(log)),
+                 ((0, 3, 11, 16, 7, 15), U(log))], turns)
+            put([((5, 0, 0, 11, 1, 16), U(ember if lit else log))], turns, flags=F_EMISSIVE if lit else 0)
+            if lit:
+                fire = self._tk(name, next((x for x in ks if x.endswith('fire')), 'campfire_fire'))[0]
+                self._plane(Q, (2, 17, 2), (12, 0, 12), (0, -16, 0), fire, flags=F_DOUBLE | F_EMISSIVE)
+                self._plane(Q, (14, 17, 2), (-12, 0, 12), (0, -16, 0), fire, flags=F_DOUBLE | F_EMISSIVE)
+        elif name in ('cauldron', 'composter'):
+            y0 = 3 if name == 'cauldron' else 0
+            if name == 'cauldron':            # blocks.json 給的面對應含水的貼圖，這裡直接指定
+                sd, tp, bt = (self._tk(name, 'cauldron_' + x) for x in ('side', 'top', 'bottom'))
+                T = {f: sd for f in RING} | {'up': tp, 'down': bt}
+                put([(b, T) for b in ((0, 0, 0, 4, 3, 4), (12, 0, 0, 16, 3, 4), (0, 0, 12, 4, 3, 16), (12, 0, 12, 16, 3, 16))])
+            put([(b, T) for b in ((0, y0, 0, 2, 16, 16), (14, y0, 0, 16, 16, 16), (2, y0, 0, 14, 16, 2), (2, y0, 14, 14, 16, 16),
+                                  (2, y0, 2, 14, y0 + 2, 14))])
+            lvl = int(st.get('fill_level', st.get('composter_fill_level', 0)))
+            if lvl:
+                liquid = st.get('cauldron_liquid', 'compost')
+                rgb = {'water': (58, 104, 204), 'lava': (232, 112, 28), 'powder_snow': (244, 250, 252)}.get(liquid, (104, 78, 42))
+                top = min(15, y0 + 2 + lvl * (2 if name == 'cauldron' else 1.5))
+                self._box(Q, (2, y0 + 2, 2, 14, top, 14), U(self._rgb(rgb)), F_EMISSIVE if liquid == 'lava' else 0, faces=('up',))
+        elif name == 'hopper':
+            fd = int(st.get('facing_direction', 0))
+            put([(b, T) for b in ((0, 10, 0, 16, 11, 16), (0, 11, 0, 2, 16, 16), (14, 11, 0, 16, 16, 16), (2, 11, 0, 14, 16, 2),
+                                  (2, 11, 14, 14, 16, 16), (4, 4, 4, 12, 10, 12))])
+            spout = {2: (6, 4, 0, 10, 8, 4), 3: (6, 4, 12, 10, 8, 16), 4: (0, 4, 6, 4, 8, 10), 5: (12, 4, 6, 16, 8, 10)}.get(fd, (6, 0, 6, 10, 4, 10))
+            put([(spout, T)])
+        elif name == 'brewing_stand':
+            rod, base = self._tk(name, 'brewing_stand', True), self._tk(name, 'brewing_stand_base', True)
+            put([((7, 0, 7, 9, 14, 9), U(rod)), ((9, 0, 5, 15, 2, 11), U(base)), ((1, 0, 1, 7, 2, 7), U(base)), ((1, 0, 9, 7, 2, 15), U(base))])
+        elif name == 'lever':
+            ld = st.get('lever_direction', 'up_north_south')
+            parts = [((5, 0, 4, 11, 3, 12), U(self._rgb((122, 122, 122)))), ((7, 3, 9, 9, 10, 11), U(self._rgb((112, 86, 50))))]
+            if ld.startswith(('up', 'down')):
+                put(parts, 1 if ld.endswith('east_west') else 0, flip=ld.startswith('down'))
+            else:
+                put(parts, {'south': 0, 'west': 1, 'north': 2, 'east': 3}.get(ld, 0), wall=True)
+        elif name == 'tripwire_hook':
+            g = U(self._rgb((120, 104, 82)))
+            put([((6, 2, 0, 10, 10, 2), g), ((7, 4, 2, 9, 6, 8), g)], int(st.get('direction', 0)))
+        elif name == 'bamboo':
+            w = 1.5 if st.get('bamboo_stalk_thickness') == 'thick' else 1
+            put([((8 - w, 0, 8 - w, 8 + w, 16, 8 + w), U(self._tk(name, 'bamboo_stem', True)))])
+            leaf = st.get('bamboo_leaf_size', 'no_leaves')
+            if leaf != 'no_leaves':
+                t = self._tk(name, 'bamboo_small_leaf' if leaf == 'small_leaves' else 'bamboo_leaf')[0]
+                self._plane(Q, (0, 16, 8), (16, 0, 0), (0, -16, 0), t)
+                self._plane(Q, (8, 16, 0), (0, 0, 16), (0, -16, 0), t)
+        elif name == 'pointed_dripstone':
+            th = st.get('dripstone_thickness', 'tip')
+            t = self._tk(name, 'pointed_dripstone_' + th)[0]
+            v = (0, 0, 16, 16) if not st.get('hanging') else (0, 16, 16, 0)
+            self._plane(Q, (1, 16, 1), (14, 0, 14), (0, -16, 0), t, v)
+            self._plane(Q, (15, 16, 1), (-14, 0, 14), (0, -16, 0), t, v)
+        elif name == 'big_dripleaf':
+            stem = self._tk(name, 'big_dripleaf_stem')[0]
+            self._plane(Q, (3, 16, 3), (10, 0, 10), (0, -16, 0), stem)
+            self._plane(Q, (13, 16, 3), (-10, 0, 10), (0, -16, 0), stem)
+            if st.get('big_dripleaf_head', True):
+                top = self._tk(name, 'big_dripleaf_top')
+                self._box(Q, (0, 13, 0, 16, 15, 16), {'up': top, 'down': top})
+        elif name in ('sea_pickle', 'turtle_egg'):
+            n = int(st.get('cluster_count', 0)) if name == 'sea_pickle' else ['one_egg', 'two_egg', 'three_egg', 'four_egg'].index(st.get('turtle_egg_count', 'one_egg'))
+            g = U(self._tk(name, name, True))
+            for i, (x, z) in enumerate([(6, 6), (2, 9), (9, 2), (10, 10)][:n + 1]):
+                self._box(Q, (x, 0, z, x + 4, 6 - i % 2, z + 4), g)
         else:
             self._box(Q, (0, 0, 0, 16, 16, 16), T, glow)
-            if sh != 'full':
+            if sh != 'full' and name not in FULLISH:
                 self.approx.add(name)
         self._models[k] = (Q, ctx)
         return self._models[k]
@@ -500,6 +682,13 @@ class Scene:
         ck = (k, key)
         if ck in self._ctx:
             return self._ctx[ck]
+        self._rec = []
+        Q = self._ctx_build(k, ctx, key)
+        self.boxes[ck], self._rec = self._rec, None
+        self._ctx[ck] = Q
+        return Q
+
+    def _ctx_build(self, k, ctx, key):
         name, st = self.palette[k]
         T = self._face_tex(name, st)
         Q = []
@@ -540,7 +729,6 @@ class Scene:
                     if tall & bit:
                         b[4] = 16
                     self._box(Q, tuple(b), T)
-        self._ctx[ck] = Q
         return Q
 
     def _stair_shape(self, x, y, z, k):

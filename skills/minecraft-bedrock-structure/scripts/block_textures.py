@@ -77,11 +77,11 @@ def shape_of(name):
     if PLANTS.match(n):
         return 'plant'
     if n in ('frame', 'glow_frame', 'ladder', 'vine', 'glow_lichen', 'scaffolding', 'bell', 'flower_pot',
-             'decorated_pot', 'cauldron', 'hopper', 'anvil', 'lectern', 'brewing_stand',
+             'decorated_pot', 'cauldron', 'hopper', 'anvil', 'chipped_anvil', 'damaged_anvil', 'lectern', 'brewing_stand',
              'snow_layer', 'waterlily', 'pink_petals', 'wildflowers', 'leaf_litter', 'moss_carpet',
              'pale_moss_carpet', 'sea_pickle', 'amethyst_cluster', 'pointed_dripstone', 'grindstone', 'chest',
              'trapped_chest', 'ender_chest', 'campfire', 'soul_campfire', 'enchanting_table', 'stonecutter_block',
-             'daylight_detector', 'composter', 'conduit', 'dragon_egg', 'iron_bars', 'rail', 'golden_rail',
+             'daylight_detector', 'daylight_detector_inverted', 'composter', 'conduit', 'dragon_egg', 'rail', 'golden_rail',
              'detector_rail', 'activator_rail', 'redstone_wire', 'lever', 'tripwire_hook', 'water', 'lava',
              'flowing_water', 'flowing_lava', 'grass_path', 'farmland', 'cake', 'turtle_egg', 'sniffer_egg',
              'dried_ghast', 'heavy_core', 'azalea', 'flowering_azalea', 'big_dripleaf', 'spore_blossom',
