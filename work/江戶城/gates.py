@@ -19,6 +19,8 @@ def leaf(x, z0, z1, y0, y1):
             edge = z in (z0, z1) or y in (y0, y1)
             if edge:
                 b = log('stripped_spruce_log', 'y' if z in (z0, z1) else 'z')
+            elif y in (y0 + 1, y1 - 1):
+                b = B('polished_blackstone' if z % 2 else 'chiseled_polished_blackstone')    # 黑鐵飾金具帶＋鋲
             elif y == y0 + 2 or y == y1 - 2:
                 b = log('stripped_spruce_log', 'z')
             else:

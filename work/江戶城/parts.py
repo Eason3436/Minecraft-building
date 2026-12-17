@@ -62,6 +62,14 @@ def body(x0, z0, x1, z1, y0, y1, *, white_top=2, lower='board', post=4, win_rows
                             put(x + dx, win_rows[0] - 1, z + dz, slab('smooth_quartz', top=True), keep=True)
                         else:
                             put(x, y, z, tdoor(win, OPP[side], open=True))     # 板子貼在室內側 → 外面看是凹進去的格子
+                    wd = VAR.get('win_deco', 'none')
+                    dx, dz = VEC[side]
+                    if wd in ('hood', 'hood_sill'):        # 突上戶：窗上方往外撐開的木板（平放在上半格）
+                        put(x + dx, win_rows[1] + 1, z + dz, tdoor('dark_oak_trapdoor', side, open=False, top=True), keep=True)
+                    if wd == 'hood_sill':                  # 窗台：深色上半磚
+                        put(x + dx, win_rows[0] - 1, z + dz, slab('dark_oak', top=True), keep=True)
+                    if wd == 'sill_white':                 # 窗台：白色上半磚
+                        put(x + dx, win_rows[0] - 1, z + dz, slab('smooth_quartz', top=True), keep=True)
     if door:
         for (x, z) in door:
             for y in range(y0, y0 + 2):
@@ -157,3 +165,34 @@ def pine(x, y, z, h=9, seed=0, lean='e'):
             # 枝：從幹橫伸到葉盤
             for t in range(1, 3):
                 put(tx + (ox * t) // 2, ty, tz + (oz * t) // 2, log('dark_oak_log', 'x' if ox else 'z'), keep=True)
+
+
+def ishiotoshi(x0, z0, x1, z1, yb, yt, w=3, corners='nesw'):
+    """石落：牆角外凸一格的小出窗，包住轉角各 w 格；底部倒樓梯托架（往下開的投石口），上面白壁。
+    corners：要做的角（'n'＝西北 'e'＝東北 's'＝東南 'w'＝西南）。只在全空的地方蓋。"""
+    spec = {'n': (x0, z0, -1, -1), 'e': (x1, z0, 1, -1), 's': (x1, z1, 1, 1), 'w': (x0, z1, -1, 1)}
+    for key in corners:
+        cx, cz, sx, sz = spec[key]
+        cells = [(cx + sx, cz + sz, None)]
+        cells += [(cx + sx, cz - sz * k, 'x') for k in range(w)]          # 東西面外側
+        cells += [(cx - sx * k, cz + sz, 'z') for k in range(w)]          # 南北面外側
+        if any(get(x, y, z) != 0 for x, z, _ in cells for y in range(yb, yt + 1)):
+            continue
+        for x, z, ax in cells:
+            out = ('e' if sx > 0 else 'w') if ax == 'x' else ('s' if sz > 0 else 'n')
+            for y in range(yb + 1, yt + 1):
+                if ax is None:
+                    put(x, y, z, log('dark_oak_log', 'y'))
+                elif y == yt:
+                    put(x, y, z, B('quartz_bricks'))
+                else:
+                    put(x, y, z, plaster(x, y, z))
+            if ax is None:
+                put(x, yb, z, B('dark_oak_planks'))
+            else:
+                put(x, yb, z, stair('dark_oak', OPP[out], ud=True))       # 托架：倒樓梯，斜面朝外下方
+        # 側面小窗（鐵砲狹間）
+        x, z, ax = cells[2]
+        put(x, yb + 2, z, B('iron_bars'))
+        x, z, ax = cells[w + 2]
+        put(x, yb + 2, z, B('iron_bars'))

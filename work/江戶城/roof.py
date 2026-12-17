@@ -44,6 +44,7 @@ class Roof:
         xs, zs = np.meshgrid(np.arange(x0, x1 + 1), np.arange(z0, z1 + 1), indexing='ij')
         self.xs, self.zs = xs, zs
         self.wall = wall
+        self.kind = 'hip'
         self.inwall = np.zeros((nx, nz), bool)
         if wall:
             wx0, wz0, wx1, wz1 = wall
@@ -87,6 +88,9 @@ class Roof:
         f = np.where(self.inwall, np.where(along >= G, h, hip), -1)
         self._merge(h, f, k, np.ones_like(h, bool))
         self.gable_plane = (G, axis)
+        amax = int(across.max())
+        for i, j in zip(*np.nonzero((along == G) & self.inwall & (gab > hip))):
+            self.face[(int(self.xs[i, j]), int(self.zs[i, j]))] = amax - int(across[i, j])
         return self
 
     def gable(self, axis='x'):
@@ -97,6 +101,7 @@ class Roof:
         along = dx if axis == 'x' else dz
         h = prof(across, self.flat)
         k = np.where(along == 0, 1, 0) * 0
+        self.kind = 'gable'
         f = np.where(self.inwall, h, -1)
         self._merge(h, f, k, np.ones_like(h, bool))
         return self
@@ -113,17 +118,18 @@ class Roof:
             front = self.x1 if side == 'e' else self.x0
             inward = (front - self.xs) if side == 'e' else (self.xs - front)
         across = half - np.abs(t)
-        depth = depth or 99
+        span = (self.z1 - self.z0) if side in 'ns' else (self.x1 - self.x0)
+        depth = depth or span // 2 + 1                   # 只到屋頂中線：不要從對面穿出來蓋住這一面的妻
         m = (across >= 0) & (inward >= 1) & (inward <= depth)
         h = prof(across, self.flat) + lift
         k = np.where(across == 0, 1, 0)                       # 破風板（兩側邊緣）用銅
         k = np.where((inward == 1), 1, k) * (across == 0) + np.where(across == 0, 1, 0) * 0
-        k = np.where(across == 0, 1, 0)
+        k = np.where((across == 0) | (inward == 1), 1, 0)       # 破風板：外框一排銅綠
         f = np.where(m & (inward >= 2), h, -1)                # 前緣一排出挑，後面填實（妻面）
         mm = m & (h > self.h)
         self._merge(np.where(m, h, -1), f, k, m)
         for i, j in zip(*np.nonzero(mm & (inward == 2))):
-            self.face[(int(self.xs[i, j]), int(self.zs[i, j]))] = 'face'
+            self.face[(int(self.xs[i, j]), int(self.zs[i, j]))] = int(abs(t[i, j]))
         return self
 
     # ------------------------------------------------------------ 放方塊
@@ -163,10 +169,13 @@ class Roof:
                 # 填實
                 fv = f[i, j]
                 if fv >= 0:
-                    top = y0 + fv // 2 - (0 if fv % 2 else 1)
-                    fb = B(face if (x, z) in self.face else fill)
-                    for y in range(y0, min(top, L - 1) + 1):
-                        put(x, y, z, fb)
+                    top = min(y0 + fv // 2 - (0 if fv % 2 else 1), L - 1)
+                    if (x, z) in self.face:
+                        self._face_column(x, z, y0, top, self.face[(x, z)], face)
+                    else:
+                        fb = B(fill)
+                        for y in range(y0, top + 1):
+                            put(x, y, z, fb)
                 if nb[up] <= v:                                        # 屋脊（局部最高）
                     if v % 2:
                         put(x, L, z, B(copper if cop else 'deepslate_tiles'))
@@ -179,7 +188,59 @@ class Roof:
                     put(x, L, z, stair(mat, up))
                 else:
                     put(x, L, z, slab(mat))
+        if self.kind != 'gable':
+            self._eave_details()
         return self
+
+    def _face_column(self, x, z, y0, top, t, face):
+        """破風（妻）面：木連格子（直條）、底邊白色破風腰、頂點金色懸魚。"""
+        st = VAR.get('hafu', 'lattice')
+        for y in range(y0, top + 1):
+            if st == 'plain':
+                b = B(face)
+            elif y == y0:
+                b = B('smooth_quartz')
+            elif t % 2 == 0:
+                b = log('stripped_spruce_log', 'y')
+            else:
+                b = B('dark_oak_planks')
+            put(x, y, z, b)
+        if st == 'lattice' and t == 0 and top - y0 >= 2:
+            put(x, top, z, B('gold_block'))
+            put(x, top - 1, z, B('raw_gold_block') if top - y0 >= 4 else B('gold_block'))
+
+    def _eave_details(self):
+        """簷下：白色軒裏＋最外一排椽頭（黑白交錯）；四角翹起（銅綠鬼瓦）。"""
+        y = self.base - 1
+        dx = np.minimum(self.xs - self.x0, self.x1 - self.xs)
+        dz = np.minimum(self.zs - self.z0, self.z1 - self.zs)
+        d = np.minimum(dx, dz)
+        nx, nz = d.shape
+        if VAR.get('eave') == 'rafter':
+            for i in range(nx):
+                for j in range(nz):
+                    if self.inwall[i, j] or self.hole[i, j] or self.h[i, j] < 0 or d[i, j] > 1:
+                        continue
+                    x, z = int(self.xs[i, j]), int(self.zs[i, j])
+                    if get(x, y, z) != 0:
+                        continue
+                    if d[i, j] == 0:
+                        along = x if dz[i, j] == 0 else z
+                        b = slab('dark_oak', top=True) if along % 2 else slab('smooth_quartz', top=True)
+                    else:
+                        b = slab('smooth_quartz', top=True)
+                    put(x, y, z, b)
+        if VAR.get('corner') == 'up':
+            yb = self.base
+            for cx, cz, ox, oz in ((self.x0, self.z0, 'w', 'n'), (self.x1, self.z0, 'e', 'n'),
+                                   (self.x0, self.z1, 'w', 's'), (self.x1, self.z1, 'e', 's')):
+                put(cx, yb, cz, B('deepslate_tiles'))
+                put(cx, yb + 1, cz, stair(COPPER, ox))
+                # 角旁兩格：樓梯高側朝角，簷線往角落翹
+                sx = 1 if ox == 'w' else -1
+                sz = 1 if oz == 'n' else -1
+                put(cx + sx, yb, cz, stair('deepslate_tile', ox))
+                put(cx, yb, cz + sz, stair('deepslate_tile', oz))
 
 
 def eave_band(x0, z0, x1, z1, y, mat='smooth_quartz_slab'):

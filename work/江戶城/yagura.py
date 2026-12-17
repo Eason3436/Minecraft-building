@@ -4,6 +4,9 @@ from parts import *
 from roof import Roof, eave_band
 
 
+RECTS = []          # [(rects, out_sides, door)]：給 interior 用
+
+
 def yagura(rect, tiers, out_sides, door, stair_plan, tag=0, gold=False):
     """rect：一層牆範圍。tiers：[(內縮, 牆高)…]（第一層內縮 0）。
     out_sides：朝城外的兩面（千鳥破風放在這兩面）。door：(x,z) 一層門口。
@@ -27,8 +30,10 @@ def yagura(rect, tiers, out_sides, door, stair_plan, tag=0, gold=False):
                 if get(x, yf + h - 1, z) not in (0,) and name_of(get(x, yf + h - 1, z)) in ('calcite', 'smooth_quartz', 'white_concrete', 'quartz_block'):
                     put(x, yf + h - 1, z, B('quartz_bricks'))
         yf = yf + h + 1
-    # 一層的「腰」：牆腳一圈外凸的石落（倒樓梯）＋白線
-    (a0, c0, a1, c1), y1, _ = rects[0]
+    # 一層四角的石落（出窗）
+    (a0, c0, a1, c1), y1, yt1 = rects[0]
+    ishiotoshi(a0, c0, a1, c1, y1 + 2, yt1 - 1, w=3)
+    # 一層的「腰」：牆腳一圈外凸的白線（倒樓梯）
     for side, cells in sides(a0, c0, a1, c1):
         dx, dz = VEC[side]
         for (x, z) in cells:
@@ -74,6 +79,7 @@ def yagura(rect, tiers, out_sides, door, stair_plan, tag=0, gold=False):
         # 牆邊的武具架（木桶）與箱
         put(a0 + 1, yb + 1, c0 + 1, B('barrel', facing_direction=1), keep=True)
         put(a1 - 1, yb + 1, c1 - 1, B('barrel', facing_direction=1), keep=True)
+    RECTS.append((rects, out_sides, door, stair_plan))
     return rects
 
 

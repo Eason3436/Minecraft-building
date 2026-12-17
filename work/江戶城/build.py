@@ -9,7 +9,7 @@ import time
 
 from core import *
 
-MODULES = ['land', 'walls', 'gates', 'yagura', 'tenshu', 'grounds']
+MODULES = ['land', 'walls', 'gates', 'yagura', 'tenshu', 'grounds', 'garden', 'interior']
 
 
 def run(upto=None):

@@ -86,6 +86,11 @@ def tiers():
         interior_pillars(x0, z0, x1, z1, yf + 1, yt - 1, pitch=6, skip=[(74, 52, 86, 60)])
 
 
+def bays():
+    (x0, z0, x1, z1), yf, yt = TIERS[0]
+    ishiotoshi(x0, z0, x1, z1, yf + 2, yt - 1, w=4)
+
+
 def roofs():
     T = [t[0] for t in TIERS]
 
@@ -228,14 +233,6 @@ def interior():
                     continue
                 if get(x, yt - 1, z) == 0 and get(x, yt, z) != 0:
                     put(x, yt - 1, z, lantern(True))
-        # 牆邊的木桶與箱子（武具、糧）
-        if i < 3:
-            for x in range(x0 + 2, x1 - 1, 5):
-                put(x, yf + 1, z0 + 1, B('barrel', facing_direction=1))
-                put(x + 1, yf + 1, z0 + 1, B('chest', **{'minecraft:cardinal_direction': 'south'}))
-            for z in range(z0 + 3, z1 - 1, 6):
-                put(x0 + 1, yf + 1, z, B('barrel', facing_direction=5))
-                put(x1 - 1, yf + 1, z, B('barrel', facing_direction=4))
     # 最上層：疊蓆（竹蓆＋黑緣）與床之間
     (x0, z0, x1, z1), yf, yt = TIERS[4]
     for x in range(x0 + 1, x1):
@@ -253,5 +250,6 @@ def build():
     stairs()
     tsuke_yagura()
     small_gate()
+    bays()
     roofs()
     interior()

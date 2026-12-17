@@ -56,6 +56,36 @@ def masugata_walls():
     dobei(west + north, GS + 1, stone_rows=2, white_rows=2, sama_every=4)
 
 
+def buttresses(cells, every=7):
+    """控柱：土塀內側每隔幾格一根木柱，用上半磚拉一根繫梁到牆上。"""
+    lo, hi = RING, X - 1 - RING
+    for i, (x, z) in enumerate(cells):
+        if x == lo:
+            d = 'e'
+        elif x == hi:
+            d = 'w'
+        elif z == lo:
+            d = 's'
+        elif z == hi:
+            d = 'n'
+        else:
+            continue
+        if (z if d in 'ew' else x) % every != 3:
+            continue
+        dx, dz = VEC[d]
+        p1, p2 = (x + dx, z + dz), (x + 2 * dx, z + 2 * dz)
+        if any(get(px, y, pz) != 0 for px, pz in (p1, p2) for y in (GS + 1, GS + 2)):
+            continue
+        if name_of(get(p2[0], GS, p2[1])) not in ('grass_block', 'moss_block', 'gravel', 'coarse_dirt'):
+            continue
+        put(p2[0], GS, p2[1], B('andesite'))
+        put(p2[0], GS + 1, p2[1], log('stripped_spruce_log', 'y'))
+        put(p2[0], GS + 2, p2[1], log('stripped_spruce_log', 'y'))
+        put(p1[0], GS + 2, p1[1], slab('spruce', top=True))
+
+
 def build():
-    dobei(ring_cells(), GS + 1, stone_rows=1, white_rows=2)
+    cells = ring_cells()
+    dobei(cells, GS + 1, stone_rows=1, white_rows=2)
     masugata_walls()
+    buttresses(cells)

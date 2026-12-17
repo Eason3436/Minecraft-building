@@ -31,6 +31,7 @@ CXM = 80           # 南北中軸 x
 M = StructureBuilder((X, Y, Z), META, block_version=VER)
 A = M.blocks
 R = random.Random(1603)
+VAR = {'hafu': 'lattice', 'eave': 'rafter', 'corner': 'up', 'win_deco': 'hood'}   # 試片開關
 
 
 def B(name, **st):
